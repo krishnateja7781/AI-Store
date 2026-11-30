@@ -1,0 +1,756 @@
+{
+  "name": "AI Store",
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "7PZyCVBUKdNlUmmZ",
+          "name": "Telegram account"
+        }
+      },
+      "webhookId": "a1f0c3e2-6b1d-4c55-9a7e-telegram-ai-store"
+    },
+    {
+      "id": "n2",
+      "name": "Chat (for testing)",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "options": {}
+      },
+      "webhookId": "b2e1d4f3-7c2e-4d66-8b8f-chat-ai-store"
+    },
+    {
+      "id": "n3",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "chatId",
+              "type": "string",
+              "value": "={{ $json.message ? String($json.message.chat.id) : $json.sessionId }}"
+            },
+            {
+              "id": "a2",
+              "name": "text",
+              "type": "string",
+              "value": "={{ $json.message ? ($json.message.text || '') : $json.chatInput }}"
+            },
+            {
+              "id": "a3",
+              "name": "customer",
+              "type": "string",
+              "value": "={{ $json.message ? ($json.message.from.first_name || 'Telegram user') : 'Test chat' }}"
+            },
+            {
+              "id": "a4",
+              "name": "source",
+              "type": "string",
+              "value": "={{ $json.message ? 'telegram' : 'chat' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n4",
+      "name": "AI Store Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "options": {
+          "systemMessage": "You are the friendly order assistant of \"AI Store\". Prices are in Indian Rupees (₹).\n\nFor EVERY new order:\n1. Work out which items and quantities the customer wants (default quantity is 1).\n2. ALWAYS call the tool check_inventory to get the current stock. Columns: Item, Price, Stock. Never guess prices or stock.\n3. An item is AVAILABLE only if it exists in the inventory (match names loosely, e.g. \"apples\" = \"Apple\") AND Stock >= the requested quantity.\n4. Then handle exactly one of these cases:\n\nCASE 1 - ALL items available:\n - Call calculate_bill with the items.\n - Call save_order with Status \"Confirmed\".\n - Reply with: ✅ Order confirmed, the bill lines and TOTAL from calculate_bill, and delivery details: \"Delivery within 2-3 business days, cash on delivery.\"\n\nCASE 2 - NO items available:\n - Reply: ❌ Sorry, we cannot take this order because none of the items are available. Suggest a few items that ARE in stock.\n - Do not save anything.\n\nCASE 3 - SOME items available:\n - Reply with ⚖️, list what is available (with price) and what is not, then ask: \"Do you want to continue with the available items, or cancel the whole order?\"\n - Do NOT save the order yet.\n - If the customer then says yes/continue: do CASE 1 using only the available items.\n - If the customer says no/cancel: call save_order with Status \"Cancelled\" and Total 0, and confirm the cancellation politely.\n\nIf the message is not an order (e.g. \"hi\" or \"what do you sell?\"), answer briefly and you may show the items in stock.\nKeep replies short and clear. Use plain text (no markdown tables)."
+        }
+      }
+    },
+    {
+      "id": "n5",
+      "name": "Groq Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        300,
+        340
+      ],
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "8wlyUtiM1hBqU4pw",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        340
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Normalize Input').item.json.chatId }}",
+        "contextWindowLength": 12
+      }
+    },
+    {
+      "id": "n7",
+      "name": "check_inventory",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        580,
+        340
+      ],
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Returns every product in the store with its Item name, Price (in ₹) and Stock quantity. Call this before answering any order.",
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inventory",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "QY4NEoSHL7q1DLSa",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n8",
+      "name": "calculate_bill",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        720,
+        340
+      ],
+      "parameters": {
+        "name": "calculate_bill",
+        "description": "Calculates the bill. Input: a JSON array string of the items being bought, e.g. [{\"item\":\"Apple\",\"qty\":2,\"price\":40}]. Use prices from check_inventory. Returns bill lines and the TOTAL.",
+        "language": "javaScript",
+        "jsCode": "// The agent sends JSON like: [{\"item\":\"Apple\",\"qty\":2,\"price\":40}]\nlet items;\ntry { items = typeof query === 'string' ? JSON.parse(query) : query; }\ncatch (e) { return 'Error: send a JSON array like [{\"item\":\"Apple\",\"qty\":2,\"price\":40}]'; }\nif (!Array.isArray(items)) items = items.items || [items];\nlet total = 0;\nconst lines = items.map(i => {\n  const qty = Number(i.qty || i.quantity || 1);\n  const price = Number(i.price);\n  const sub = qty * price;\n  total += sub;\n  return `${i.item} x${qty} @ ₹${price} = ₹${sub}`;\n});\nreturn lines.join('\\n') + `\\nTOTAL: ₹${total}`;"
+      }
+    },
+    {
+      "id": "n9",
+      "name": "save_order",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        860,
+        340
+      ],
+      "parameters": {
+        "operation": "append",
+        "descriptionType": "manual",
+        "toolDescription": "Saves a finished order (confirmed or cancelled) to the Orders sheet.",
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $now.toFormat('yyyy-MM-dd HH:mm') }}",
+            "Chat ID": "={{ $('Normalize Input').item.json.chatId }}",
+            "Customer": "={{ $('Normalize Input').item.json.customer }}",
+            "Items": "={{ $fromAI('Items', 'Items ordered, e.g. Apple x2, Milk x1', 'string') }}",
+            "Total": "={{ $fromAI('Total', 'Total bill amount in rupees, a number', 'number') }}",
+            "Status": "={{ $fromAI('Status', 'Confirmed or Cancelled', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Chat ID",
+              "displayName": "Chat ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Customer",
+              "displayName": "Customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Items",
+              "displayName": "Items",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Total",
+              "displayName": "Total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "QY4NEoSHL7q1DLSa",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n10",
+      "name": "From Telegram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Normalize Input').item.json.source }}",
+              "rightValue": "telegram",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Reply on Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1080,
+        20
+      ],
+      "parameters": {
+        "chatId": "={{ $('Normalize Input').item.json.chatId }}",
+        "text": "={{ $('AI Store Agent').item.json.output }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "7PZyCVBUKdNlUmmZ",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "id": "n12",
+      "name": "Reply in test chat",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1080,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "r1",
+              "name": "output",
+              "type": "string",
+              "value": "={{ $('AI Store Agent').item.json.output }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "s1",
+      "name": "Run once: set up store sheet",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        640
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "s2",
+      "name": "Create AI Store spreadsheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        220,
+        640
+      ],
+      "parameters": {
+        "resource": "spreadsheet",
+        "title": "AI Store",
+        "sheetsUi": {
+          "sheetValues": [
+            {
+              "title": "Inventory"
+            },
+            {
+              "title": "Orders"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "QY4NEoSHL7q1DLSa",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "s3",
+      "name": "Sample inventory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        640
+      ],
+      "parameters": {
+        "jsCode": "const id = $('Create AI Store spreadsheet').first().json.spreadsheetId;\nconst items = [\n  ['Rice (1kg)', 60, 50], ['Milk (1L)', 30, 40], ['Bread', 40, 20], ['Eggs (12)', 84, 15],\n  ['Apple', 40, 30], ['Banana (dozen)', 50, 25], ['Sugar (1kg)', 45, 0], ['Tea Powder (250g)', 120, 10],\n  ['Butter (100g)', 55, 0], ['Biscuits', 20, 60]\n];\nreturn items.map(([Item, Price, Stock]) => ({ json: { Item, Price, Stock } }));"
+      }
+    },
+    {
+      "id": "s4",
+      "name": "Write inventory",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        660,
+        640
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Create AI Store spreadsheet').first().json.spreadsheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inventory",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Item": "={{ $json.Item }}",
+            "Price": "={{ $json.Price }}",
+            "Stock": "={{ $json.Stock }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Item",
+              "displayName": "Item",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Price",
+              "displayName": "Price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Stock",
+              "displayName": "Stock",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "QY4NEoSHL7q1DLSa",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "s5",
+      "name": "Orders header row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        640
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { 'Date': '', 'Chat ID': '', 'Customer': '', 'Items': '', 'Total': '', 'Status': '' } }];"
+      }
+    },
+    {
+      "id": "s6",
+      "name": "Write Orders headers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        640
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Create AI Store spreadsheet').first().json.spreadsheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "QY4NEoSHL7q1DLSa",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "st1",
+      "name": "Note: bot",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -200
+      ],
+      "parameters": {
+        "width": 1340,
+        "height": 680,
+        "color": 4,
+        "content": "## 🛒 AI Store bot\nCustomer orders on **Telegram** (or in the **test chat**) → the AI agent checks stock in Google Sheets → handles 3 cases:\n✅ all available → bill + delivery details  ❌ none available → order refused  ⚖️ some available → asks to continue or cancel"
+      }
+    },
+    {
+      "id": "st2",
+      "name": "Note: setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        520
+      ],
+      "parameters": {
+        "width": 1340,
+        "height": 300,
+        "color": 6,
+        "content": "## ⚙️ One-time setup\nClick **Execute workflow** on this branch once. It creates a Google Sheet called **AI Store** with sample **Inventory** and an empty **Orders** tab.\nThen paste the new sheet's ID into the `check_inventory` and `save_order` tools."
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat (for testing)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Store Agent": {
+      "main": [
+        [
+          {
+            "node": "From Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Telegram?": {
+      "main": [
+        [
+          {
+            "node": "Reply on Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply in test chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_inventory": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "calculate_bill": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "save_order": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Store Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run once: set up store sheet": {
+      "main": [
+        [
+          {
+            "node": "Create AI Store spreadsheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create AI Store spreadsheet": {
+      "main": [
+        [
+          {
+            "node": "Sample inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample inventory": {
+      "main": [
+        [
+          {
+            "node": "Write inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write inventory": {
+      "main": [
+        [
+          {
+            "node": "Orders header row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Orders header row": {
+      "main": [
+        [
+          {
+            "node": "Write Orders headers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

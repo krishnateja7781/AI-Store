@@ -39,6 +39,7 @@ The agent remembers the conversation per chat (last 12 messages), so it understa
 |---|---|
 | `AI-Store-workflow.json` | The n8n workflow. Import it into n8n |
 | `inventory-sample.csv` | Sample stock list (Item, Price, Stock) |
+| `start-ai-store.ps1` | Starts ngrok and n8n together so Telegram works from your own PC |
 
 ## Setup
 
@@ -74,7 +75,12 @@ Click **Open chat** at the bottom of the editor and type an order, e.g. `I want 
 ### 6. Go live on Telegram
 Click **Publish** to activate the workflow. Telegram needs a public **HTTPS** address to reach n8n, so:
 - **n8n Cloud** or a hosted server (Render, Railway, a VPS…): works directly.
-- **Your own PC**: start a tunnel (e.g. `ngrok http 5678`). Then start n8n with `WEBHOOK_URL=https://<your-ngrok-url>/`.
+- **Your own PC (Windows)**: use [ngrok](https://ngrok.com). Install it, then add your token once with `ngrok config add-authtoken <your-token>`. After that, run the included script:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\start-ai-store.ps1
+  ```
+  It starts an ngrok tunnel and then starts n8n with that public address. Keep the window open while the bot should work.
+  The address changes on every restart, and the script handles this. For a fixed address, claim a free domain at https://dashboard.ngrok.com/domains and run the script with `-Domain your-name.ngrok-free.app`.
 
 Then message your bot on Telegram.
 
